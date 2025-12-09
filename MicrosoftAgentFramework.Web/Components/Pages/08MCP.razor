@@ -1,0 +1,156 @@
+﻿@page "/mcp"
+
+@rendermode InteractiveServer
+
+@using System;
+@using Azure.AI.Agents.Persistent;
+@using Azure.AI.OpenAI
+@using Azure.Identity;
+@using Microsoft.Agents.AI;
+@using Microsoft.Extensions.AI;
+@using ModelContextProtocol.Client;
+@using ModelContextProtocol.Protocol;
+@using OpenAI;
+@using System.ClientModel
+@using System.ComponentModel
+
+@inject IAgentService AgentService
+
+<PageTitle>MCP</PageTitle>
+
+<h1>MCP</h1>
+<hr />
+<p><a href="learn.microsoft.com/en-us/agent-framework/user-guide/model-context-protocol/using-mcp-tools?pivots=programming-language-csharp">Source</a></p>
+<hr />
+
+<div class="row">
+    <CodeBlock Code="@csharp"
+               Language="CodeLanguage.CSharp"
+               EnableLineNumbers="true" />
+</div>
+
+<div class="row">
+    <div class="col-12 col-md-10 col-lg-8">
+
+        <!-- Prompt -->
+        <div class="mb-3">
+            <label for="pass" class="form-label fw-semibold mb-2">Prompt</label>
+            <InputText id="pass"
+                       class="form-control"
+                       @bind-Value="prompt"
+                       placeholder="Type your prompt…" />
+        </div>
+
+        <div class="d-flex gap-2 align-items-center mb-3">
+            <button class="btn btn-primary" @onclick="DoPrompt">Run code</button>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-md-6">
+        @if (tools.Any())
+        {
+            <div class="alert alert-primary">
+                <div class="fw-semibold mb-1">Tools</div>
+
+                <div class="text-break">
+                    @foreach (var tool in tools)
+                    {
+                        <div>@tool</div>
+                        <br />
+                    }
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="text-muted fst-italic">Supported tools will appear here.</div>
+        }
+    </div>
+    <div class="col-md-6">
+        @if (!string.IsNullOrWhiteSpace(response))
+        {
+            <div class="alert alert-secondary" role="alert">
+                <div class="fw-semibold mb-1">Agent response</div>
+                <div class="text-break">@response</div>
+            </div>
+        }
+        else
+        {
+            <div class="text-muted fst-italic">Agent response will appear here.</div>
+        }
+    </div>
+</div>
+
+
+@code {
+    private string prompt = "Summarize the last four commits to the microsoft/semantic-kernel repository?";
+    private string response = string.Empty;
+    private List<string> tools = new();
+
+    private string csharp =
+@"using Microsoft.Extensions.AI;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+// Create an MCPClient for the GitHub server
+var clientTransport = new StdioClientTransport(new()
+{
+    Name = ""MCPServer"",
+    Command = ""npx"",
+    Arguments = [""-y"", ""--verbose"", ""@modelcontextprotocol/server-github""],
+});
+
+var mcpClient = await McpClient.CreateAsync(clientTransport);
+
+// Retrieve the list of tools available on the GitHub server
+var mcpTools = await mcpClient.ListToolsAsync().ConfigureAwait(false);
+
+AIAgent agent = new AzureOpenAIClient(
+    new Uri(endpoint),
+    new AzureCliCredential())
+     .GetChatClient(deploymentName)
+     .CreateAIAgent(
+         instructions: ""You answer questions related to GitHub repositories only."",
+         tools: [.. mcpTools.Cast<AITool>()]);
+
+// Invoke the agent and output the text result
+Console.WriteLine(await agent.RunAsync(""Summarize the last four commits to the microsoft/semantic-kernel repository?""));
+";
+
+    private async Task DoPrompt()
+    {
+        tools = new();
+        response = "Pending...";
+
+        // Create an MCPClient for the GitHub server
+        var clientTransport = new StdioClientTransport(new()
+        {
+            Name = "MCPServer",
+            Command = "npx",
+            Arguments = ["-y", "--verbose", "@modelcontextprotocol/server-github"],
+        });
+
+        var mcpClient = await McpClient.CreateAsync(clientTransport);
+
+        // Retrieve the list of tools available on the GitHub server
+        var mcpTools = await mcpClient.ListToolsAsync().ConfigureAwait(false);
+
+        foreach (var mcpTool in mcpTools)
+        {
+            tools.Add(mcpTool.Name + ": " + mcpTool.Description);
+        }
+        await InvokeAsync(StateHasChanged);
+
+        IChatClient chatClient = AgentService.GetChatClient(Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME")).AsIChatClient();
+        AIAgent agent = chatClient.CreateAIAgent(
+            name: "AgentWithTools",
+            instructions: "You answer questions related to GitHub repositories only.",
+            tools: [.. mcpTools.Cast<AITool>()]);
+
+        // Invoke the agent and output the text result
+        var agentResponse = await agent.RunAsync(prompt);
+        response = agentResponse.Text;
+    }
+}

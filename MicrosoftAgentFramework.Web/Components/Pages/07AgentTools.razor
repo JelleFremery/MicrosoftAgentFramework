@@ -1,0 +1,106 @@
+﻿@page "/agents-tools"
+
+@rendermode InteractiveServer
+
+@using System;
+@using Azure.AI.Agents.Persistent;
+@using Azure.AI.OpenAI
+@using Azure.Identity;
+@using Microsoft.Agents.AI;
+@using Microsoft.Extensions.AI
+@using OpenAI;
+@using System.ClientModel
+@using System.ComponentModel
+@using OpenAI.Chat
+
+@inject IAgentService AgentService
+
+<PageTitle>Agents as Tools</PageTitle>
+
+<h1>Agents as Tools</h1>
+<hr />
+<div class="row">
+    <CodeBlock Code="@csharp"
+               Language="CodeLanguage.CSharp"
+               EnableLineNumbers="true" />
+</div>
+
+<div class="row">
+    <div class="col-12 col-md-10 col-lg-8">
+
+        <!-- Prompt -->
+        <div class="mb-3">
+            <label for="pass" class="form-label fw-semibold mb-2">Prompt</label>
+            <InputText id="pass"
+                       class="form-control"
+                       @bind-Value="prompt"
+                       placeholder="Type your prompt…" />
+        </div>
+
+        <div class="d-flex gap-2 align-items-center mb-3">
+            <button class="btn btn-primary" @onclick="Prompt">Run code</button>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(response))
+        {
+            <div class="alert alert-secondary" role="alert">
+                <div class="fw-semibold mb-1">Agent response</div>
+                <div class="text-break">@response</div>
+            </div>
+        }
+        else
+        {
+            <div class="text-muted fst-italic">Agent response will appear here.</div>
+        }
+    </div>
+</div>
+
+
+
+
+@code {
+    private string prompt = string.Empty;
+
+    private string csharp =
+@"AIAgent dutchAgent = chatClient.CreateAIAgent(
+            instructions: ""You are a helpful assistant who responds in Dutch. ""
+                 + ""Make sure to also include the users original query (in Dutch) in your responses. ""
+                 + ""If the answer is weather-related, use the weather agent."",
+            tools: [weatherAgent.AsAIFunction()]
+        );  
+";
+
+    private string response = string.Empty;
+
+    private async Task Prompt()
+    {        
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            return;
+        }
+
+        [Description("Get the weather for a given location.")]
+        static string GetWeather([Description("The location to get the weather for.")] string location)
+            => location == "Amersfoort"
+                ? $"The weather in {location} is excellent with a high of 20°C."
+                : $"The weather in {location} is exceedingly warm and damp, with a high of 33°C.";
+
+        var chatClientMistral = AgentService.GetChatClient(Environment.GetEnvironmentVariable("MISTRAL_DEPLOYMENT_NAME"));
+        AIAgent weatherAgent = chatClientMistral.CreateAIAgent(
+            name: "AgentWithTools",
+            instructions: "You are a helpful assistant that provides weather information.",
+            tools: [AIFunctionFactory.Create(GetWeather)]);
+
+        ChatClient chatClient = AgentService.GetChatClient(Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME"));
+        AIAgent dutchAgent = chatClient.CreateAIAgent(
+            instructions: "You are a helpful assistant who responds in Dutch. "
+                + "Make sure to also include the users original query (in Dutch) in your responses. "
+                + "If the answer is weather-related, use the weather agent.",
+            tools: [weatherAgent.AsAIFunction()]
+        );  
+
+        var agentRunResult = await dutchAgent.RunAsync(prompt);
+        response = agentRunResult.Text;
+        prompt = string.Empty;
+    }
+}

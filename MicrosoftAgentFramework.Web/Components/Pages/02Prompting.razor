@@ -1,0 +1,166 @@
+﻿@page "/prompting"
+
+@rendermode InteractiveServer
+
+@using System;
+@using Azure.AI.Agents.Persistent;
+@using Azure.AI.OpenAI
+@using Azure.Identity;
+@using Microsoft.Agents.AI;
+@using OpenAI;
+@using System.ClientModel
+
+@inject IAgentService AgentService
+
+<PageTitle>Prompting</PageTitle>
+
+<h1>Prompting</h1>
+<hr />
+<p><a href="learn.microsoft.com/en-us/agent-framework/user-guide/agents/running-agents?pivots=programming-language-csharp">Source (prompting)</a></p>
+<p><a href="https://learn.microsoft.com/en-us/agent-framework/user-guide/agents/running-agents?pivots=programming-language-csharp#response-types">Source (responses)</a></p>
+<hr />
+<div class="container py-3">
+
+    <div class="row">
+        @if (isStreaming)
+        {
+            <CodeBlock Code="@csharpStreaming"
+                       Language="CodeLanguage.CSharp"
+                       EnableLineNumbers="true" />
+        }
+        else
+        {
+            <CodeBlock Code="@csharpNonStreaming"
+                       Language="CodeLanguage.CSharp"
+                       EnableLineNumbers="true" />
+        }
+    </div>
+
+    <div class="row">
+        <div class="col-12 col-md-10 col-lg-8">
+
+            <!-- Prompt -->
+            <div class="mb-3">
+                <label for="pass" class="form-label fw-semibold mb-2">Prompt</label>
+                <InputText id="pass"
+                           class="form-control"
+                           @bind-Value="prompt"
+                           placeholder="Type your prompt…" />
+            </div>
+
+            <fieldset class="mb-3">
+                <label class="form-label fw-semibold mb-2">Mode</label>
+
+                <div class="form-check">
+                    <input type="radio"
+                           class="form-check-input"
+                           id="option1"
+                           name="choices"
+                           value="Option 1"
+                           @onchange="OnSelectionChanged"
+                           checked="@IsSelected("Option 1")" />
+                    <label class="form-check-label" for="option1">Non-streaming</label>
+                </div>
+
+                <div class="form-check">
+                    <input type="radio"
+                           class="form-check-input"
+                           id="option2"
+                           name="choices"
+                           value="Option 2"
+                           @onchange="OnSelectionChanged"
+                           checked="@IsSelected("Option 2")" />
+                    <label class="form-check-label" for="option2">Streaming</label>
+                </div>
+            </fieldset>
+
+            <div class="d-flex gap-2 align-items-center mb-3">
+                <button class="btn btn-primary" @onclick="GenerateResponse">Run code</button>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(response))
+            {
+                <div class="alert alert-secondary" role="alert">
+                    <div class="fw-semibold mb-1">Agent response</div>
+                    <div class="text-break">@response</div>
+                </div>
+            }
+            else
+            {
+                <div class="text-muted fst-italic">Agent response will appear here.</div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private string csharpNonStreaming =
+@"using Microsoft.Agents.AI;
+
+AgentRunResponse? agentResult = await agent.RunAsync(prompt);
+string response = agentResult.Text;
+";
+
+    private string csharpStreaming =
+@"using Microsoft.Agents.AI;
+
+string response = string.Empty;
+await foreach (var update in agent.RunStreamingAsync(prompt))
+{
+    response += update.Text;
+}
+";
+
+    private bool isStreaming = false;
+    private string selectedValue = string.Empty;
+    private string prompt = string.Empty;
+    private string response = "Pending...";
+
+    private async Task GenerateResponse()
+    {
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            response = "Please enter a prompt.";
+            return;
+        }        
+
+        if (isStreaming)
+        {
+            AIAgent agent = AgentService.GetAgent("Answer questions in rhyme.", "StreamAgent", Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME"));
+            response = string.Empty;
+            await foreach (var update in agent.RunStreamingAsync(prompt))
+            {
+                response += update.Text;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        else
+        {
+            AIAgent agent = AgentService.GetAgent("Answer questions in rhyme.", "NonStreamAgent", Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME"));
+            AgentRunResponse? agentResult = await agent.RunAsync(prompt);
+            response = agentResult.Text;
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        selectedValue = "Option 1";
+        isStreaming = false;
+    }
+
+    private void OnSelectionChanged(ChangeEventArgs e)
+    {
+        selectedValue = e.Value?.ToString() ?? "Option 3";
+
+        isStreaming = selectedValue switch
+        {
+            "Option 1" => false,
+            "Option 2" => true,
+            _ => false
+        };
+
+        response = "Please enter a prompt.";
+    }
+
+    private bool IsSelected(string value) => selectedValue == value;
+}

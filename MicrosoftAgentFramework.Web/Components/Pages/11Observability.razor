@@ -1,0 +1,134 @@
+﻿@page "/observability"
+
+@rendermode InteractiveServer
+
+@using Microsoft.Agents.AI
+@using Microsoft.Agents.AI.Workflows
+@using Microsoft.Extensions.AI
+@using OpenAI
+@using System.Diagnostics
+@using Microsoft.Extensions.Logging
+@using OpenTelemetry;
+@using OpenTelemetry.Metrics
+@using OpenTelemetry.Resources;
+@using OpenTelemetry.Trace;
+@using System.Diagnostics.Metrics
+
+@inject IAgentService AgentService
+
+<PageTitle>Observability</PageTitle>
+
+<h1>Observability</h1>
+<hr />
+<p><a href="https://learn.microsoft.com/en-us/agent-framework/user-guide/agents/agent-observability?pivots=programming-language-csharp">Source</a></p>
+<hr />
+
+<p>
+    Workflow will automatically emit traces, logs, and metrics that are visible in the .NET Aspire dashboard.
+</p>
+
+<p>
+    No special wiring is required. Aspire collects OpenTelemetry signals emitted by agents and workflows.
+</p>
+
+<hr />
+
+<CodeBlock Code="@SampleCode"
+           Language="CodeLanguage.CSharp"
+           EnableLineNumbers="true"
+           @key="_runId" />
+
+<p>
+    <button class="btn btn-primary" @onclick="RunObservedWorkflow">
+        Run code
+    </button>
+</p>
+
+<p><strong>Status:</strong> @_status</p>
+
+@code {
+
+    private string _status = "idle";
+    private Guid _runId = Guid.NewGuid();
+
+    // Activity source for custom spans (Aspire automatically picks this up)
+    private static readonly ActivitySource ActivitySource =
+        new("Sample.Agent.Observability");
+
+    private const string SampleCode =
+@"var otlpEndpoint = Environment.GetEnvironmentVariable(""OTEL_EXPORTER_OTLP_ENDPOINT"");
+
+            // Create a resource to identify this service
+            var resource = ResourceBuilder.CreateDefault()
+                .AddService(ServiceName, serviceVersion: ""1.0.0"")
+                .AddAttributes(new Dictionary<string, object>
+                {
+                    [""service.instance.id""] = Environment.MachineName,
+                    [""deployment.environment""] = ""development""
+                })
+                .Build();
+
+    // Setup tracing with resource
+    var tracerProviderBuilder = Sdk.CreateTracerProviderBuilder()
+        .SetResourceBuilder(ResourceBuilder.CreateDefault().AddService(ServiceName, serviceVersion: ""1.0.0""))
+        .AddSource(SourceName) // Our custom activity source
+        .AddSource(""*Microsoft.Agents.AI"") // Agent Framework telemetry
+        .AddHttpClientInstrumentation() // Capture HTTP calls to OpenAI
+        .AddOtlpExporter(options => options.Endpoint = new Uri(otlpEndpoint));
+
+            using var tracerProvider = tracerProviderBuilder.Build();
+
+// Setup metrics with resource and instrument name filtering
+using var meterProvider = Sdk.CreateMeterProviderBuilder()
+    .SetResourceBuilder(ResourceBuilder.CreateDefault().AddService(ServiceName, serviceVersion: ""1.0.0""))
+    .AddMeter(SourceName) // Our custom meter
+    .AddMeter(""*Microsoft.Agents.AI"") // Agent Framework metrics
+    .AddHttpClientInstrumentation() // HTTP client metrics
+    .AddRuntimeInstrumentation() // .NET runtime metrics
+    .AddOtlpExporter(options => options.Endpoint = new Uri(otlpEndpoint))
+    .Build();
+
+// Setup structured logging with OpenTelemetry
+var serviceCollection = new ServiceCollection();
+serviceCollection.AddLogging(loggingBuilder => loggingBuilder
+    .SetMinimumLevel(LogLevel.Debug)
+.AddOpenTelemetry(options =>
+{
+    options.SetResourceBuilder(ResourceBuilder.CreateDefault().AddService(ServiceName, serviceVersion: ""1.0.0""));
+    options.AddOtlpExporter(otlpOptions => otlpOptions.Endpoint = new Uri(otlpEndpoint));
+    options.IncludeScopes = true;
+    options.IncludeFormattedMessage = true;
+}));
+
+using var activitySource = new ActivitySource(SourceName);
+using var meter = new Meter(SourceName);
+
+using var instrumentedChatClient = AgentService.GetChatClient(deploymentName)
+    .AsIChatClient()
+    .AsBuilder()
+    .UseFunctionInvocation()
+    .UseOpenTelemetry(sourceName: SourceName, configure: (cfg) => cfg.EnableSensitiveData = true)
+    .Build();
+
+// Create the agent with the instrumented chat client
+var agent = new ChatClientAgent(instrumentedChatClient,
+    name: ""OpenTelemetryDemoAgent"",
+    instructions: ""You are a helpful assistant that provides concise and informative responses."",
+    tools: [AIFunctionFactory.Create(GetWeatherAsync)])
+    .AsBuilder()
+    .UseOpenTelemetry(SourceName, configure: (cfg) => cfg.EnableSensitiveData = true) // enable telemetry at the agent level
+    .Build();
+
+var thread = agent.GetNewThread();
+
+using var sessionActivity = activitySource.StartActivity(""Agent Session"");
+";
+
+    private async Task RunObservedWorkflow()
+    {
+        var obs = new Observability(AgentService);
+        _status = "Running..!";
+        await obs.Demo();
+        _status = "Done.";
+    }
+}

@@ -1,0 +1,46 @@
+{
+  "profiles": {
+    "http": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "dotnetRunMessages": true,
+      "applicationUrl": "http://localhost:5005"
+    },
+    "https": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "FOUNDRY_ENDPOINT": "https://bblc-sc-aifoundry.cognitiveservices.azure.com/",
+        "FOUNDRY_RESPONSES_ENDPOINT": "https://bblc-sc-aifoundry.openai.azure.com/openai/v1/",
+        "FOUNDRY_KEY": "8RgZouBtlcEqYbyfOunQ4yQ9VKauxX66Erk7PrmHFILgfP5Oii7HJQQJ99BIACfhMk5XJ3w3AAAAACOGT93P",
+        "MISTRAL_DEPLOYMENT_NAME": "Mistral-Large-2411",
+        "GPT_DEPLOYMENT_NAME": "gpt-5-chat",
+        "RESPONSES_DEPLOYMENT_NAME": "gpt-5.1-chat",
+        "DEPLOYMENT_NAME": "Mistral-Large-2411"
+      },
+      "dotnetRunMessages": true,
+      "applicationUrl": "https://localhost:7152;http://localhost:5005"
+    },
+    "httpsgpt5": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "FOUNDRY_ENDPOINT": "https://bblc-sc-aifoundry.cognitiveservices.azure.com/",
+        "FOUNDRY_RESPONSES_ENDPOINT": "https://bblc-sc-aifoundry.openai.azure.com/openai/v1/",
+        "FOUNDRY_KEY": "8RgZouBtlcEqYbyfOunQ4yQ9VKauxX66Erk7PrmHFILgfP5Oii7HJQQJ99BIACfhMk5XJ3w3AAAAACOGT93P",
+        "MISTRAL_DEPLOYMENT_NAME": "Mistral-Large-2411",
+        "GPT_DEPLOYMENT_NAME": "Mistral-Large-2411",
+        "RESPONSES_DEPLOYMENT_NAME": "Mistral-Large-2411",
+        "DEPLOYMENT_NAME": "Mistral-Large-2411"
+      },
+      "dotnetRunMessages": true,
+      "applicationUrl": "https://localhost:7152;http://localhost:5005"
+    }
+  },
+  "$schema": "https://json.schemastore.org/launchsettings.json"
+}

@@ -1,0 +1,278 @@
+﻿@page "/middleware"
+
+@rendermode InteractiveServer
+
+@using System.Collections.Generic
+@using System.Threading.Tasks
+@using Microsoft.Extensions.AI
+@using Microsoft.Agents.AI;
+@using System.ComponentModel
+
+@inject IAgentService AgentService
+@inject ILogger<Microsoft.AspNetCore.Components.ComponentBase> Logger
+
+<PageTitle>Middleware</PageTitle>
+
+<h1>Middleware</h1>
+<hr />
+<p>
+    <a href="https://learn.microsoft.com/en-us/agent-framework/user-guide/agents/agent-middleware?pivots=programming-language-csharp">Source</a>
+</p>
+<hr />
+
+<div class="row">
+    <div class="col-12 col-md-10 col-lg-8">
+
+        <!-- Prompt -->
+        <div class="mb-3">
+            <label for="pass" class="form-label fw-semibold mb-2">Prompt</label>
+            <InputText id="pass"
+                       class="form-control"
+                       @bind-Value="prompt"
+                       placeholder="Type your prompt…" />
+        </div>
+    </div>
+</div>
+
+<div class="row mb-3">
+    <h5>Middleware target</h5>
+
+    <InputRadioGroup @bind-Value="_mode">
+        <label class="form-check d-block">
+            <InputRadio class="form-check-input" Value="@MiddlewareMode.AgentRun" />
+            <span class="form-check-label">Agent run middleware</span>
+        </label>
+        <label class="form-check d-block">
+            <InputRadio class="form-check-input" Value="@MiddlewareMode.FunctionCall" />
+            <span class="form-check-label">Function call middleware</span>
+        </label>
+        <label class="form-check d-block">
+            <InputRadio class="form-check-input" Value="@MiddlewareMode.ChatClient" />
+            <span class="form-check-label">ChatClient middleware</span>
+        </label>
+    </InputRadioGroup>
+</div>
+
+<div class="row">
+    <CodeBlock Code="@_currentCode"
+               Language="CodeLanguage.CSharp"
+               EnableLineNumbers="true"
+               @key="_mode" />
+</div>
+<br />
+<div class="mb-3">
+    <button class="btn btn-primary me-2" @onclick="RunDemo">Run</button>
+    <button class="btn btn-secondary" @onclick="ClearLog">Clear log</button>
+</div>
+
+<h5>Execution log</h5>
+<div class="border rounded p-2" style="min-height:120px; max-height:420px; overflow:auto; background:#f8f9fa;">
+    @if (_log.Count == 0)
+    {
+        <div class="text-muted">No output yet. Click "Run".</div>
+    }
+    else
+    {
+        foreach (var line in _log)
+        {
+            <div>@line</div>
+        }
+    }
+</div>
+
+@code {
+    private string prompt = "Tell me about the village in France called Fremery.";
+
+    // Simple enum for the radio group. Binding is to the enum value (not a string).
+    private enum MiddlewareMode
+    {
+        AgentRun,
+        FunctionCall,
+        ChatClient
+    }
+
+    private MiddlewareMode _mode = MiddlewareMode.AgentRun;
+
+    // Current code shown in the UI. We update it in the property setter pattern below so the UI refreshes immediately.
+    private string _currentCode => _mode switch
+    {
+        MiddlewareMode.AgentRun => GetCodeSnippet(MiddlewareMode.AgentRun),
+        MiddlewareMode.ChatClient => GetCodeSnippet(MiddlewareMode.ChatClient),
+        MiddlewareMode.FunctionCall => GetCodeSnippet(MiddlewareMode.FunctionCall),
+        _ => ""
+    };
+
+    async Task<AgentRunResponse> CustomAgentRunMiddleware(
+        IEnumerable<ChatMessage> messages,
+        AgentThread? thread,
+        AgentRunOptions? options,
+        AIAgent innerAgent,
+        CancellationToken cancellationToken)
+    {
+        Console.WriteLine(messages.Count());
+        _log.Add($"Messages count: {messages.Count()}");
+        var response = await innerAgent.RunAsync(messages, thread, options, cancellationToken).ConfigureAwait(false);
+        Console.WriteLine(response.Messages.Count);
+        _log.Add($"Response messages count: {response.Messages.Count}");
+        return response;
+    }
+
+    async ValueTask<object?> CustomFunctionCallingMiddleware(
+        AIAgent agent,
+        FunctionInvocationContext context,
+        Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>> next,
+        CancellationToken cancellationToken)
+    {
+        var msgIn = $"Function Name: {context!.Function.Name}";
+        Console.WriteLine(msgIn);
+        _log.Add(msgIn);
+        var result = await next(context, cancellationToken);
+        var msgOut = $"Function Call Result: {result}";
+        Console.WriteLine(msgOut);
+        _log.Add(msgOut);
+
+        return result;
+    }
+
+    async Task<ChatResponse> CustomChatClientMiddleware(
+        IEnumerable<ChatMessage> messages,
+        ChatOptions? options,
+        IChatClient innerChatClient,
+        CancellationToken cancellationToken)
+    {
+        Console.WriteLine(messages.Count());
+        _log.Add($"Message count: {messages.Count()}");
+        var response = await innerChatClient.GetResponseAsync(messages, options, cancellationToken);
+        Console.WriteLine(response.Messages.Count);
+        _log.Add($"Response message count: {response.Messages.Count}");
+
+        return response;
+    }
+
+    // Execution log for simulated middleware invocation
+    private readonly List<string> _log = new();
+
+    // Click handler to simulate middleware pipeline execution.
+    private async Task RunDemo()
+    {
+        _log.Add($"--- Running {_mode} demo ---");
+
+        switch (_mode)
+        {
+            case MiddlewareMode.AgentRun:
+                var agent = AgentService
+                    .GetAgent("You are a helpful assistant", "AgentWithMiddleware", Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME"));
+
+                var middlewareEnabledAgent = agent
+                    .AsBuilder()
+                    .Use(runFunc: CustomAgentRunMiddleware, runStreamingFunc: null)
+                    .Build();
+
+                await middlewareEnabledAgent.RunAsync(prompt);
+                break;
+            case MiddlewareMode.FunctionCall:
+                [Description("Get the weather for a given location.")]
+                static string GetWeather([Description("The location to get the weather for.")] string location)
+                    => location == "Amersfoort"
+                        ? $"The weather in {location} is excellent with a high of 20°C."
+                        : $"The weather in {location} is cloudy with a high of 13°C.";
+
+                var chatClient = AgentService.GetChatClient(Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME")).AsIChatClient();
+                AIAgent weatherAgent = chatClient.CreateAIAgent(
+                    name: "AgentWithTools",
+                    instructions: "You are a helpful assistant that provides weather information.",
+                    tools: [AIFunctionFactory.Create(GetWeather)]);
+
+                var weatherMiddlewareAgent = weatherAgent
+                    .AsBuilder()
+                    .Use(CustomFunctionCallingMiddleware)
+                    .Build();
+
+                var agentRunResult = await weatherMiddlewareAgent.RunAsync(prompt);
+                break;
+            case MiddlewareMode.ChatClient:
+                var middlewareEnabledChatClient = AgentService.GetChatClient(Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME"))
+                    .AsIChatClient()
+                    .AsBuilder()
+                    .Use(getResponseFunc: CustomChatClientMiddleware, getStreamingResponseFunc: null)
+                    .Build();
+
+                var chatClientAgent = new ChatClientAgent(middlewareEnabledChatClient, instructions: "You are a helpful assistant.");
+                await chatClientAgent.RunAsync(prompt);
+                break;
+        }
+        _log.Add($"--- Done ---");
+        StateHasChanged();
+        await Task.CompletedTask;
+    }
+
+    private void ClearLog()
+    {
+        _log.Clear();
+    }
+
+    private string GetCodeSnippet(MiddlewareMode mode)
+    {
+        return mode switch
+        {
+            MiddlewareMode.AgentRun => @"
+    async Task<AgentRunResponse> CustomAgentRunMiddleware(
+        IEnumerable<ChatMessage> messages,
+        AgentThread? thread,
+        AgentRunOptions? options,
+        AIAgent innerAgent,
+        CancellationToken cancellationToken)
+    {
+        Console.WriteLine(messages.Count());
+        var response = await innerAgent.RunAsync(messages, thread, options, cancellationToken).ConfigureAwait(false);
+        Console.WriteLine(response.Messages.Count);
+        return response;
+    }
+
+    var middlewareEnabledAgent = originalAgent
+        .AsBuilder()
+        .Use(runFunc: CustomAgentRunMiddleware, runStreamingFunc: null)
+        .Build();
+    ",
+            MiddlewareMode.FunctionCall => @"
+    async ValueTask<object?> CustomFunctionCallingMiddleware(
+        AIAgent agent,
+        FunctionInvocationContext context,
+        Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>> next,
+        CancellationToken cancellationToken)
+    {
+        Console.WriteLine($""Function Name: {context!.Function.Name}"");
+        var result = await next(context, cancellationToken);
+        Console.WriteLine($""Function Call Result: {result}"");
+        return result;
+    }
+    
+    var middlewareEnabledAgent = originalAgent
+        .AsBuilder()
+        .Use(CustomFunctionCallingMiddleware)
+        .Build();
+    ",
+            MiddlewareMode.ChatClient => @"
+    async Task<ChatResponse> CustomChatClientMiddleware(
+        IEnumerable<ChatMessage> messages,
+        ChatOptions? options,
+        IChatClient innerChatClient,
+        CancellationToken cancellationToken)
+    {
+        Console.WriteLine(messages.Count());
+        var response = await innerChatClient.GetResponseAsync(messages, options, cancellationToken);
+        Console.WriteLine(response.Messages.Count);
+        return response;
+    }
+
+    var middlewareEnabledChatClient = chatClient
+        .AsBuilder()
+        .Use(getResponseFunc: CustomChatClientMiddleware, getStreamingResponseFunc: null)
+        .Build();
+
+    var agent = new ChatClientAgent(middlewareEnabledChatClient, instructions: ""You are a helpful assistant."");
+    ",
+            _ => string.Empty
+        };
+    }
+}

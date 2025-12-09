@@ -1,0 +1,151 @@
+﻿@page "/thread"
+
+@rendermode InteractiveServer
+
+@using System;
+@using Azure.AI.Agents.Persistent;
+@using Azure.AI.OpenAI
+@using Azure.Identity;
+@using Microsoft.Agents.AI;
+@using Microsoft.Extensions.AI;
+@using OpenAI;
+@using System.ClientModel
+@using System.Text.Json
+
+@inject IAgentService AgentService
+
+<PageTitle>Multiturn</PageTitle>
+
+<h1>Multi-turn conversation</h1>
+<hr />
+<p><a href="https://learn.microsoft.com/en-us/agent-framework/user-guide/agents/multi-turn-conversation?pivots=programming-language-csharp">Source</a></p>
+<hr />
+<div class="container py-3">
+    <div class="row">
+        <CodeBlock Code="@csharp"
+                   Language="CodeLanguage.CSharp"
+                   EnableLineNumbers="true" />
+    </div>
+    <div class="row">
+        <div class="col-12 col-md-10 col-lg-8">
+
+            <div class="d-flex gap-2 align-items-center mb-3">
+                <button class="btn btn-warning" @onclick="SetUpAgent">Start new thread</button>
+            </div>
+
+            <div class="d-flex gap-2 align-items-center mb-3">
+                <button class="btn btn-primary" @onclick="GenerateResponse">Run code</button>
+            </div>
+
+            <!-- Prompt -->
+            <div class="mb-3">
+                <label for="pass" class="form-label fw-semibold mb-2">Prompt</label>
+                <InputText id="pass"
+                           class="form-control"
+                           @bind-Value="prompt"
+                           placeholder="Type your prompt…" />
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(response))
+            {
+                <div class="alert alert-secondary" role="alert">
+                    <div class="fw-semibold mb-1">Agent response</div>
+                    <div class="text-break">@response</div>
+                </div>
+            }
+            else
+            {
+                <div class="text-muted fst-italic">Agent response will appear here.</div>
+            }
+
+            <div class="mb-3">
+                @if (pastMessages.Any())
+                {
+                    <label class="form-label fw-semibold mb-2">Chat history</label>
+
+                    <ul class="list-group list-group-flush">
+                        @foreach (var pastPrompt in pastMessages)
+                        {
+                            <li class="list-group-item px-0 py-2">
+                                <div class="small text-muted mb-1">User</div>
+                                <div class="p-2 rounded bg-light">
+                                    @pastPrompt.Item1
+                                </div>
+                            </li>
+
+                            <li class="list-group-item px-0 py-2">
+                                <div class="small text-muted mb-1">AI</div>
+                                <div class="p-2 rounded bg-white border">
+                                    @pastPrompt.Item2
+                                </div>
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private AIAgent? agent;
+    private AgentThread? thread;
+
+    private string csharp =
+@"// Create a new thread.
+AgentThread thread = agent.GetNewThread();
+
+// Run the agent with the thread.
+var response = await agent.RunAsync(""Hello, how are you?"", thread);
+
+// Serialize the thread for storage.
+JsonElement serializedThread = thread.Serialize();
+
+// Deserialize the thread state after loading from storage.
+thread = agent.DeserializeThread(serializedThread);
+
+// Run the agent with the resumed thread.
+var response2 = await agent.RunAsync(""How are you really?"", thread);
+";
+
+    private string prompt = string.Empty;
+    private List<(string, string)> pastMessages = new();
+    private string response = "Pending...";
+
+    private async Task GenerateResponse()
+    {
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            return;
+        }
+
+        if (agent is null || thread is null)
+        {
+            await SetUpAgent();
+        }
+
+        // Serialize the thread for storage.
+        JsonElement serializedThread = thread!.Serialize();
+
+        // Deserialize the thread state after loading from storage.
+        var deserializedThread = agent!.DeserializeThread(serializedThread);
+
+        response = string.Empty;
+        await foreach (var update in agent!.RunStreamingAsync(prompt, thread))
+        {
+            response += update.Text;
+            await InvokeAsync(StateHasChanged);
+        }
+
+        pastMessages.Add(new(prompt, response));
+        prompt = string.Empty;
+    }
+
+    private async Task SetUpAgent()
+    {
+        agent = AgentService.GetAgent("Answer questions in rhyme.", "Thready", Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME"));
+        thread = agent.GetNewThread();
+        response = string.Empty;
+        pastMessages = new();
+    }
+}

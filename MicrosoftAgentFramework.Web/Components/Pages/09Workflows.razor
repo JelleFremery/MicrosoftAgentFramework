@@ -1,0 +1,203 @@
+﻿@page "/workflows"
+
+@rendermode InteractiveServer
+
+@using System;
+@using Azure.AI.Agents.Persistent;
+@using Azure.AI.OpenAI
+@using Azure.Identity;
+@using Microsoft.Agents.AI;
+@using Microsoft.Agents.AI.Workflows
+@using Microsoft.Extensions.AI
+@using System.ClientModel
+@using OpenAI
+
+@inject IAgentService AgentService
+
+<PageTitle>Workflows</PageTitle>
+
+<h1>Workflows</h1>
+<hr />
+<p><a href="https://learn.microsoft.com/en-us/agent-framework/user-guide/workflows/overview">Source: Workflows</a></p>
+<p><a href="https://learn.microsoft.com/en-us/agent-framework/user-guide/workflows/core-concepts/overview">Source: Workflow concepts</a></p>
+<p><a href="https://learn.microsoft.com/en-us/agent-framework/user-guide/workflows/as-agents?pivots=programming-language-csharp">Source: Workflows as agents</a></p>
+<p><a href="https://github.com/microsoft/agent-framework/tree/main/dotnet/samples/GettingStarted/Workflows">Getting started</a></p>
+<p><a href="https://github.com/microsoft/agent-framework/tree/main/dotnet/samples/GettingStarted/Workflows/Visualization/Resources">Visualizations</a></p>
+<hr />
+@if (workflowAsAgent)
+{
+<CodeBlock Code="@csharpAgentWorkflow"
+           Language="CodeLanguage.CSharp"
+           EnableLineNumbers="true" />
+}
+else
+{
+    <CodeBlock Code="@csharpDefaultWorkflow"
+               Language="CodeLanguage.CSharp"
+               EnableLineNumbers="true" />
+}
+<p>
+
+    <fieldset class="mb-3">
+        <label class="form-label fw-semibold mb-2">Mode</label>
+
+        <div class="form-check">
+            <input type="radio"
+                   class="form-check-input"
+                   id="option1"
+                   name="choices"
+                   value="Option 1"
+                   @onchange="OnSelectionChanged"
+                   checked="@IsSelected("Option 1")" />
+            <label class="form-check-label" for="option1">Basic workflow</label>
+        </div>
+
+        <div class="form-check">
+            <input type="radio"
+                   class="form-check-input"
+                   id="option2"
+                   name="choices"
+                   value="Option 2"
+                   @onchange="OnSelectionChanged"
+                   checked="@IsSelected("Option 2")" />
+            <label class="form-check-label" for="option2">Workflow as agent</label>
+        </div>
+    </fieldset>
+
+    <button class="btn btn-primary" @onclick="DoStuff">Run code</button>
+</p>
+
+@if (!string.IsNullOrWhiteSpace(response))
+{
+    <div class="alert alert-secondary" role="alert">
+        <div class="fw-semibold mb-1">Agent response</div>
+        <div class="text-break">@response</div>
+    </div>
+}
+else
+{
+    <div class="text-muted fst-italic">Agent response will appear here.</div>
+}
+
+@code {
+    private string csharpDefaultWorkflow =
+@"using Microsoft.Agents.AI.Workflows;
+
+var workflow = new WorkflowBuilder(frenchAgent)
+    .AddEdge(frenchAgent, spanishAgent)
+    .AddEdge(spanishAgent, englishAgent)
+    .Build();
+
+//Option A: Execute the workflow
+await using StreamingRun run = await InProcessExecution.StreamAsync(workflow, new ChatMessage(ChatRole.User, ""Hello World!""));
+// Must send the turn token to trigger the agents.
+// The agents are wrapped as executors. When they receive messages,
+// they will cache the messages and only start processing when they receive a TurnToken.
+await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
+await foreach (WorkflowEvent evt in run.WatchStreamAsync())
+{
+    if (evt is AgentRunUpdateEvent executorComplete)
+    {
+        Console.WriteLine($""{executorComplete.Update.Text} ... "");
+    }
+}
+";
+
+    private string csharpAgentWorkflow =
+   @"using Microsoft.Agents.AI.Workflows;
+
+var workflow = new WorkflowBuilder(frenchAgent)
+    .AddEdge(frenchAgent, spanishAgent)
+    .AddEdge(spanishAgent, englishAgent)
+    .Build();
+
+var workflowAgent = workflow.AsAgent(id: ""workflow-agent"", name: ""Workflow Agent"");
+var workflowAgentThread = workflowAgent.GetNewThread();
+await foreach (var update in workflowAgent.RunStreamingAsync(chatMessage, workflowAgentThread).ConfigureAwait(false))
+{
+    Console.WriteLine($""{update.Text} ..."");
+}
+";
+
+    private string response = string.Empty;
+    private bool workflowAsAgent = false;
+
+    private async Task DoStuff()
+    {
+        OpenAI.Chat.ChatClient chatClient = AgentService.GetChatClient(Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME"));
+        AIAgent frenchAgent = await GetTranslationAgentAsync("French", chatClient);
+        AIAgent spanishAgent = await GetTranslationAgentAsync("Spanish", chatClient);
+        AIAgent englishAgent = await GetTranslationAgentAsync("English", chatClient);
+
+        var workflow = new WorkflowBuilder(frenchAgent)
+           .AddEdge(frenchAgent, spanishAgent)
+           .AddEdge(spanishAgent, englishAgent)
+           .Build();
+
+        response = string.Empty;
+        var chatMessage = new ChatMessage(ChatRole.User, "Hello World!");
+
+        if (workflowAsAgent)
+        {
+            var workflowAgent = workflow.AsAgent(id: "workflow-agent", name: "Workflow Agent");
+            var workflowAgentThread = workflowAgent.GetNewThread();
+            await foreach (var update in workflowAgent.RunStreamingAsync(chatMessage, workflowAgentThread).ConfigureAwait(false))
+            {
+                Console.WriteLine(update);
+                response += update.Text;
+                response += " ... ";
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        else
+        {
+            // Execute the workflow
+            await using StreamingRun run = await InProcessExecution.StreamAsync(workflow, chatMessage);
+            // Must send the turn token to trigger the agents.
+            // The agents are wrapped as executors. When they receive messages,
+            // they will cache the messages and only start processing when they receive a TurnToken.
+            await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
+            await foreach (WorkflowEvent evt in run.WatchStreamAsync())
+            {
+                if (evt is AgentRunUpdateEvent executorComplete)
+                {
+                    Console.WriteLine($"{executorComplete.ExecutorId}: {executorComplete.Data} ({executorComplete.Update.Text})");
+                    response += $"{executorComplete.Update.Text} ... ";
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+        }
+    }
+
+    private async Task<AIAgent> GetTranslationAgentAsync(string language, OpenAI.Chat.ChatClient chatClient)
+    {
+        string instructions = $"You are a translation assistant that translates the provided text to {language}.";
+        return chatClient.CreateAIAgent(
+            instructions: instructions,
+            name: $"{language} Translator Agent");
+    }
+
+    private string selectedValue = string.Empty;
+
+    protected override void OnInitialized()
+    {
+        selectedValue = "Option 1";
+        workflowAsAgent = false;
+    }
+
+    private void OnSelectionChanged(ChangeEventArgs e)
+    {
+        selectedValue = e.Value?.ToString() ?? "Option 3";
+
+        workflowAsAgent = selectedValue switch
+        {
+            "Option 1" => false,
+            "Option 2" => true,
+            _ => false
+        };
+
+        response = string.Empty;
+    }
+
+    private bool IsSelected(string value) => selectedValue == value;
+}

@@ -1,0 +1,187 @@
+﻿@page "/memory"
+
+@rendermode InteractiveServer
+
+@using System;
+@using Azure.AI.Agents.Persistent;
+@using Azure.AI.OpenAI
+@using Azure.Identity;
+@using Microsoft.Agents.AI;
+@using Microsoft.Extensions.AI
+@using OpenAI;
+@using System.ClientModel
+
+@inject IAgentService AgentService
+
+<PageTitle>Memory</PageTitle>
+
+<h1>Memory</h1>
+<hr />
+<p><a href="https://learn.microsoft.com/en-us/agent-framework/user-guide/agents/agent-memory?pivots=programming-language-csharp">Source</a></p>
+<hr />
+
+<div class="container py-3">
+    <div class="row">
+        @if (isStorageMemory)
+        {
+            <CodeBlock Code="@csharpStorage"
+                       Language="CodeLanguage.CSharp"
+                       EnableLineNumbers="true" />
+        }
+        else
+        {
+            <CodeBlock Code="@csharpInMemory"
+                       Language="CodeLanguage.CSharp"
+                       EnableLineNumbers="true" />
+        }
+    </div>
+    <div class="row">
+        <div class="col-12 col-md-10 col-lg-8">
+
+            <fieldset class="mb-3">
+                <label class="form-label fw-semibold mb-2">Mode</label>
+
+                <div class="form-check">
+                    <input type="radio"
+                           class="form-check-input"
+                           id="option1"
+                           name="choices"
+                           value="Option 1"
+                           @onchange="OnSelectionChanged"
+                           checked="@IsSelected("Option 1")" />
+                    <label class="form-check-label" for="option1">In-memory</label>
+                </div>
+
+                <div class="form-check">
+                    <input type="radio"
+                           class="form-check-input"
+                           id="option2"
+                           name="choices"
+                           value="Option 2"
+                           @onchange="OnSelectionChanged"
+                           checked="@IsSelected("Option 2")" />
+                    <label class="form-check-label" for="option2">External storage</label>
+                </div>
+            </fieldset>
+
+
+            <!-- Prompt -->
+            <div class="mb-3">
+                <label for="pass" class="form-label fw-semibold mb-2">Prompt</label>
+                <InputText id="pass"
+                           class="form-control"
+                           @bind-Value="prompt"
+                           placeholder="Type your prompt…" />
+            </div>
+
+            <div class="d-flex gap-2 align-items-center mb-3">
+                <button class="btn btn-primary" @onclick="GenerateResponse">Run code</button>
+            </div>
+
+            
+            
+                <div class="alert alert-secondary" role="alert">
+                    <div class="fw-semibold mb-1">Agent thread</div>
+                    @foreach (var message in messages)
+                    {
+                    <div class="text-break"><span>[</span><span>@message</span><span>]</span></div>
+                    <br/>
+                    }
+                </div>
+            
+        </div>
+    </div>
+</div>
+
+@code {
+    private string csharpInMemory =
+@"AIAgent agent = new OpenAIClient(apiKey)
+     .GetChatClient(modelName)
+     .CreateAIAgent(new ChatClientAgentOptions
+     {
+         Name = _agentName,
+         Instructions = _instructions,
+         ChatMessageStoreFactory = ctx => new InMemoryChatMessageStore(
+             new MessageCountingChatReducer(2),
+             ctx.SerializedState,
+             ctx.JsonSerializerOptions,
+             InMemoryChatMessageStore.ChatReducerTriggerEvent.AfterMessageAdded)
+     });
+
+//This feature is only supported when using the InMemoryChatMessageStore.
+//When a service has in-service chat history storage, it is up to the service itself to manage the size of the chat history.
+//If you provide a ChatMessageStoreFactory for a message store but you use a service with built-in chat history storage,
+//the factory will not be used.
+
+AgentThread thread = agent.GetNewThread();
+Console.WriteLine(await agent.RunAsync(""Tell me a joke about a pirate."", thread));
+
+IList<ChatMessage>? messages = thread.GetService<IList<ChatMessage>>();
+";
+
+    private string csharpStorage =
+@"AIAgent agent = new OpenAIClient(apiKey)
+     .GetOpenAIResponseClient(modelName)
+     .CreateAIAgent(_instructions, _name);
+AgentThread thread = agent.GetNewThread();
+Console.WriteLine(await agent.RunAsync(""Tell me a joke about a pirate."", thread));
+
+//Some services, e.g. OpenAI Responses support either in-service storage of chat history (store=true),
+//or providing the full chat history on each invocation (store=false).
+//Therefore, depending on the mode that the service is used in, the Agent Framework will either default to
+//storing the full chat history in memory, or storing an id reference to the service stored chat history.
+";
+
+    private bool isStorageMemory = false;
+    private string selectedValue = string.Empty;
+    private string prompt = string.Empty;
+    private IList<ChatMessage> messages = new List<ChatMessage>();
+
+    private async Task GenerateResponse()
+    {
+        if (string.IsNullOrWhiteSpace(prompt))
+        {            
+            return;
+        }
+
+        AIAgent agent = AgentService.GetAgent("Answer questions in rhyme.", "MemoryAgent", Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME"));
+        var thread = agent.GetNewThread();
+
+        await agent.RunAsync(prompt, thread);
+        var memory = thread.GetService<IList<ChatMessage>>();
+
+        if (memory == null)
+        {
+            return;
+        }
+
+        messages.Clear();
+        foreach (var message in memory)
+        {
+            messages.Add(message);
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        selectedValue = "Option 1";
+        isStorageMemory = false;
+    }
+
+    private void OnSelectionChanged(ChangeEventArgs e)
+    {
+        selectedValue = e.Value?.ToString() ?? "Option 3";
+
+        isStorageMemory = selectedValue switch
+        {
+            "Option 1" => false,
+            "Option 2" => true,
+            _ => false
+        };
+
+        messages.Clear();
+    }
+
+    private bool IsSelected(string value) => selectedValue == value;
+}

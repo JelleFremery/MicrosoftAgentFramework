@@ -1,0 +1,202 @@
+﻿@page "/background"
+@rendermode InteractiveServer
+
+@using System
+@using System.Threading
+@using System.Threading.Tasks
+@using Microsoft.Agents.AI
+@using Microsoft.Extensions.AI
+@using OpenAI
+@using OpenAI.Responses
+@using System.ClientModel
+
+@inject IAgentService AgentService
+
+<PageTitle>Background responses</PageTitle>
+
+<h1>Background responses</h1>
+<hr />
+<p>
+    <a href="https://learn.microsoft.com/en-us/agent-framework/user-guide/agents/agent-background-responses?pivots=programming-language-csharp">Source</a>
+</p>
+<hr/>
+<div class="mb-3">    
+    <InputRadioGroup @bind-Value="_mode">
+        <label class="form-check d-block">
+            <InputRadio class="form-check-input" Value="ResponseMode.NonStreaming" />
+            <span class="form-check-label">Non‑Streaming Poll Mode</span>
+        </label>
+        <label class="form-check d-block">
+            <InputRadio class="form-check-input" Value="ResponseMode.Streaming" />
+             <span class="form-check-label">Streaming Mode (with resumption)</span>
+        </label>
+    </InputRadioGroup>
+</div>
+
+@if (_mode == ResponseMode.NonStreaming)
+{
+<CodeBlock Code="@csharp"
+           Language="CodeLanguage.CSharp"
+           EnableLineNumbers="true" />
+}
+else
+{
+    <CodeBlock Code="@csharpStream"
+               Language="CodeLanguage.CSharp"
+               EnableLineNumbers="true" />
+}
+
+
+<button class="btn btn-primary mb-3" @onclick="RunAgent">Run Agent</button>
+
+@if (_isRunning && _output == null)
+{
+    <p>Running…</p>
+}
+else if (_output != null)
+{
+    <h3>Result</h3>
+    <pre>@_output</pre>
+}
+
+@if (_streamingOutputs?.Count > 0)
+{
+    <h3>Streaming updates</h3>
+    <div>
+        @foreach (var s in _streamingOutputs)
+        {
+            <span>[@s]</span>
+        }
+    </div>
+}
+
+@code {
+    enum ResponseMode { NonStreaming, Streaming }
+
+    private ResponseMode _mode = ResponseMode.NonStreaming;
+    private bool _isRunning = false;
+    private string? _output = null;
+    private List<string>? _streamingOutputs;
+
+    private string csharp = @"
+#pragma warning disable OPENAI001    
+OpenAIResponseClient client = new(
+    model: deploymentName,
+    credential: new ApiKeyCredential(apiKey),
+    options: new OpenAIClientOptions()
+    {
+        Endpoint = new(endpoint),
+    });
+var agent = client.CreateAIAgent(instructions, name);  
+#pragma warning restore OPENAI001
+
+var thread = agent.GetNewThread();        
+var options = new AgentRunOptions { AllowBackgroundResponses = true };
+
+AgentRunResponse response = await agent.RunAsync(prompt, thread, options);
+
+while (response.ContinuationToken != null)
+{
+    options.ContinuationToken = response.ContinuationToken;
+    response = await agent.RunAsync(thread, options);
+}";
+
+    private string csharpStream= @"
+#pragma warning disable OPENAI001    
+OpenAIResponseClient client = new(
+    model: deploymentName,
+    credential: new ApiKeyCredential(apiKey),
+    options: new OpenAIClientOptions()
+    {
+        Endpoint = new(endpoint),
+    });
+var agent = client.CreateAIAgent(instructions, name);  
+#pragma warning restore OPENAI001
+
+var thread = agent.GetNewThread();
+var options = new AgentRunOptions { AllowBackgroundResponses = true };
+
+await foreach (var update in agent.RunStreamingAsync(prompt, thread, options))
+{
+    // capture streaming updates
+}
+";
+
+#pragma warning disable OPENAI001 // Type is for evaluation purposes only and is subject to change or removal in future updates.
+    private OpenAI.Responses.OpenAIResponseClient GetResponseChatClient()
+    {
+        string deploymentName = Environment.GetEnvironmentVariable("RESPONSES_DEPLOYMENT_NAME") ?? throw new Exception("No DEPLOYMENT NAME");
+        string endpoint = Environment.GetEnvironmentVariable("FOUNDRY_RESPONSES_ENDPOINT") ?? throw new Exception("No ENDPOINT");
+        string apiKey = Environment.GetEnvironmentVariable("FOUNDRY_KEY") ?? throw new Exception("No API KEY");
+
+        OpenAIResponseClient client = new(
+            model: deploymentName,
+            credential: new ApiKeyCredential(apiKey),
+            options: new OpenAIClientOptions()
+            {
+                Endpoint = new($"{endpoint}"),
+            });
+
+        return client;
+
+    }
+#pragma warning restore OPENAI001
+    private async Task RunAgent()
+    {
+        _isRunning = true;
+        _output = null;
+        _streamingOutputs = new List<string>();
+
+        var agent = GetResponseChatClient().CreateAIAgent("You are a helpful assistant", "BackgroundAgent");
+        var thread = agent.GetNewThread();
+        var options = new AgentRunOptions { AllowBackgroundResponses = true };
+
+        if (_mode == ResponseMode.NonStreaming)
+        {
+            var response = await agent.RunAsync("Write a very long story about space otters.", thread, options);
+
+            while (response.ContinuationToken is not null)
+            {
+                await Task.Delay(2000);
+                options.ContinuationToken = response.ContinuationToken;
+                _output = $"Continuation token received: {response.ContinuationToken}";
+                await InvokeAsync(StateHasChanged);
+                response = await agent.RunAsync(thread, options);
+            }
+
+            _output = response.Text;
+        }
+        else // Streaming mode
+        {
+            AgentRunResponseUpdate? lastUpdate = null;
+
+            await foreach (var update in agent.RunStreamingAsync("Write a long poem about rivers and trees.", thread, options))
+            {
+                if (!string.IsNullOrEmpty(update.Text))
+                {
+                    _streamingOutputs.Add(update.Text);
+                }
+                lastUpdate = update;
+                _streamingOutputs.Add("Response stream interrupted. ");
+                break; // simulate partial run
+            }
+
+            if (lastUpdate?.ContinuationToken is not null)
+            {
+                options.ContinuationToken = lastUpdate.ContinuationToken;
+                _streamingOutputs.Add($"Response resumed after break with token: {options.ContinuationToken?.ToString()}. ");
+                await InvokeAsync(StateHasChanged);
+                await foreach (var update in agent.RunStreamingAsync(thread, options))
+                {
+                    if (!string.IsNullOrEmpty(update.Text))
+                    {
+                        _streamingOutputs.Add(update.Text);
+                        await InvokeAsync(StateHasChanged);
+                    }
+                }
+            }
+        }
+
+        _isRunning = false;
+    }
+}

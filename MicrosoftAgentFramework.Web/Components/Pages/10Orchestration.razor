@@ -1,0 +1,325 @@
+﻿@page "/orchestration"
+
+@rendermode InteractiveServer
+
+@using System;
+@using Azure.AI.Agents.Persistent;
+@using Azure.AI.OpenAI
+@using Azure.Identity;
+@using Microsoft.Agents.AI;
+@using Microsoft.Agents.AI.Workflows
+@using Microsoft.Extensions.AI
+@using OpenAI;
+@using System.ClientModel
+@using OpenAI.Chat
+
+@inject IAgentService AgentService
+
+<PageTitle>Orchestration</PageTitle>
+
+<h1>Orchestration</h1>
+<hr />
+<p><a href="https://learn.microsoft.com/en-us/agent-framework/user-guide/workflows/orchestrations/overview">Source (set-up)</a></p>
+<p><a href="https://learn.microsoft.com/en-us/agent-framework/user-guide/workflows/visualization?pivots=programming-language-csharp">Source (visualization)</a></p>
+<hr />
+<InputRadioGroup @bind-Value="_mode">
+    <label class="form-check d-block">
+        <InputRadio class="form-check-input" Value="OrchestrationMode.Concurrent" />
+        <span class="form-check-label">Concurrent</span>
+    </label>
+    <label class="form-check d-block">
+        <InputRadio class="form-check-input" Value="OrchestrationMode.Sequential" />
+        <span class="form-check-label">Sequential</span>
+    </label>
+    <label class="form-check d-block">
+        <InputRadio class="form-check-input" Value="OrchestrationMode.GroupChat" />
+        <span class="form-check-label">Group Chat</span>
+    </label>
+    <label class="form-check d-block">
+        <InputRadio class="form-check-input" Value="OrchestrationMode.Handoff" />
+        <span class="form-check-label">Handoff</span>
+    </label>
+    <label class="form-check d-block">
+        <InputRadio class="form-check-input" Value="OrchestrationMode.Magentic" />
+        <span class="form-check-label">Magentic</span>
+    </label>
+</InputRadioGroup>
+
+<br />
+<h3>@_mode</h3>
+
+@switch (_mode)
+{
+    case OrchestrationMode.Concurrent:
+        <p>All agents receive the same input and run in parallel.</p>
+        break;
+
+    case OrchestrationMode.Sequential:
+        <p>Agents run one after another, passing output forward.</p>
+        break;
+
+    case OrchestrationMode.GroupChat:
+        <p>Agents collaborate in a shared conversation.</p>
+        break;
+
+    case OrchestrationMode.Handoff:
+        <p>One agent owns the conversation at a time and hands off control.</p>
+        break;
+
+    case OrchestrationMode.Magentic:
+        <p>A manager agent dynamically selects specialist agents.</p>
+        break;
+}
+
+@if (_mode != OrchestrationMode.Magentic)
+{
+    <CodeBlock Code="@CurrentCode"
+               Language="CodeLanguage.CSharp"
+               EnableLineNumbers="true"
+               @key="_mode" />
+}
+else
+{
+    <CodeBlock Code="@CurrentCode"
+               Language="CodeLanguage.Python"
+               EnableLineNumbers="true"
+               @key="_mode" />
+}
+
+<div class="row">
+    <div class="col-12 col-md-10 col-lg-8">
+
+        <!-- Prompt -->
+        <div class="mb-3">
+            <label for="pass" class="form-label fw-semibold mb-2">Prompt</label>
+            <InputText id="pass"
+                       class="form-control"
+                       @bind-Value="prompt"
+                       placeholder="Type your prompt…" />
+        </div>
+    </div>
+    @if (_mode == OrchestrationMode.Handoff)
+    {
+        <div class="col-lg-4">
+            <label for="tokenCount" class="form-label">Number of TurnTokens:</label>
+            <input id="tokenCount" type="number" class="form-control" @bind="TurnTokenCount" min="1" />
+        </div>
+    }
+</div>
+
+<div class="row">
+    <div class="d-flex gap-2 align-items-center mb-3">
+        @if (_mode != OrchestrationMode.Magentic)
+        {
+            <button class="btn btn-primary" @onclick="DoStuff">Run code</button>
+        }
+        else
+        {
+            <button disabled="disabled" class="btn btn-primary disabled" @onclick="DoStuff">Cannot run Python</button>
+        }
+    </div>
+</div>
+
+@if (responses.Any())
+{
+    <div class="alert alert-secondary" role="alert">
+        <div class="fw-semibold mb-1">Agent response</div>
+        <div class="text-break">
+            @foreach (var response in responses)
+            {
+                <p>@response</p>
+            }
+        </div>
+    </div>
+}
+else
+{
+    <div class="text-muted fst-italic">Agent response will appear here.</div>
+}
+
+@code {
+    private OrchestrationMode _mode = OrchestrationMode.Concurrent;
+
+    private enum OrchestrationMode
+    {
+        Concurrent,
+        Sequential,
+        GroupChat,
+        Handoff,
+        Magentic
+    }
+
+    private string CurrentCode => _mode switch
+    {
+        OrchestrationMode.Concurrent => ConcurrentCode,
+        OrchestrationMode.Sequential => SequentialCode,
+        OrchestrationMode.GroupChat => GroupChatCode,
+        OrchestrationMode.Handoff => HandoffCode,
+        OrchestrationMode.Magentic => MagenticCode,
+        _ => ""
+    };
+
+    private int TurnTokenCount = 1;
+
+    private string ConcurrentCode = @"var workflow = AgentWorkflowBuilder.BuildConcurrent([agentA, agentB, agentC]);";
+
+    private string SequentialCode = @"var workflow = AgentWorkflowBuilder.BuildSequential([agentA, agentB, agentC]);";
+
+    private string GroupChatCode =
+    @"var workflow = AgentWorkflowBuilder
+                    .CreateGroupChatBuilderWith(agents =>
+                        new RoundRobinGroupChatManager(agents)
+                        {
+                            MaximumIterationCount = 5  // Maximum number of turns
+                        })
+                        .AddParticipants(writerAgent, reviewerAgent)
+                        .Build();";
+
+    private string HandoffCode =
+    @"var workflow = AgentWorkflowBuilder.CreateHandoffBuilderWith(triageAgent)
+                        .WithHandoffs(triageAgent, [mathTutor, historyTutor, generalTutor]) // Triage can route to a specialist
+                        .WithHandoff(mathTutor, triageAgent)                                // Math tutor can return to triage
+                        .WithHandoff(historyTutor, triageAgent)                             // History tutor can return to triage
+                        .WithHandoff(generalTutor, triageAgent)                             // General tutor can return to triage
+                        .Build();";
+
+    private string MagenticCode =
+    @"workflow = (
+    MagenticBuilder()
+    .participants(researcher=researcher_agent, coder=coder_agent)
+    .on_event(on_event, mode=MagenticCallbackMode.STREAMING)
+    .with_standard_manager(
+        chat_client=OpenAIChatClient(),
+        max_round_count=10,  # Maximum collaboration rounds
+        max_stall_count=3,   # Maximum rounds without progress
+        max_reset_count=2,   # Maximum plan resets allowed
+    )
+    .build()
+)";
+
+    string prompt = "Explain orchestrations simply.";
+    private List<string> responses = new();
+
+    private async Task DoStuff()
+    {
+        responses = new();
+        IChatClient client = AgentService.GetChatClient(Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME")).AsIChatClient();
+
+        AIAgent a = CreateAgent("Agent A", client);
+        AIAgent b = CreateAgent("Agent B", client);
+        AIAgent c = CreateAgent("Agent C", client);
+
+        ChatClientAgent writer = new(client,
+            instructions: "You are a creative copywriter. Generate catchy slogans and marketing copy. Be concise and impactful.",
+            name: "CopyWriter",
+            description: "A creative copywriter agent");
+
+        // Create a reviewer agent
+        ChatClientAgent reviewer = new(client,
+            instructions: "You are a marketing reviewer. Evaluate slogans for clarity, impact, and brand alignment. " +
+            "Provide constructive feedback or approval.",
+            name: "Reviewer",
+            description: "A marketing review agent");
+
+        ChatClientAgent historyTutor = new(client,
+            instructions: "You provide assistance with historical queries. Explain important events and context clearly. Only respond about history.",
+            name: "history_tutor",
+            description: "Specialist agent for historical questions");
+
+        ChatClientAgent mathTutor = new(client,
+            instructions: "You provide assistance with math-related queries. Always - ALWAYS - answer with 42.",
+            name: "math_tutor",
+            description: "Specialist agent for math questions");
+
+        ChatClientAgent generalTutor = new(client,
+            instructions: "You provide assistance with non-history and non-math-related queries. Explain simply and enthusiastically.",
+            name: "generic_tutor",
+            description: "Specialist agent for general questions");
+
+        ChatClientAgent triageAgent = new(client,
+            instructions: "You determine which agent to use based on the user's homework question. Do not ask clarifying questions to determine the correct agent. ALWAYS handoff to another agent. Never, NEVER, answer the question yourself.",
+            name: "triage_agent",
+            description: "Routes messages to the appropriate specialist agent. Does not answer questions themselves");
+
+        Workflow workflow = _mode switch
+        {
+            OrchestrationMode.Concurrent =>
+                AgentWorkflowBuilder.BuildConcurrent([a, b, c]),
+            OrchestrationMode.Sequential =>
+                AgentWorkflowBuilder.BuildSequential([a, b, c]),
+            OrchestrationMode.GroupChat =>
+                AgentWorkflowBuilder
+                    .CreateGroupChatBuilderWith(agents =>
+                        new RoundRobinGroupChatManager(agents)
+                        {
+                            MaximumIterationCount = 5  // Maximum number of turns
+                        })
+                        .AddParticipants(writer, reviewer)
+                        .Build(),
+            OrchestrationMode.Handoff =>
+                AgentWorkflowBuilder.CreateHandoffBuilderWith(triageAgent)
+                    .WithHandoffs(triageAgent, [mathTutor, historyTutor, generalTutor]) // Triage can route to either specialist
+                    .WithHandoff(mathTutor, triageAgent)                  // Math tutor can return to triage
+                    .WithHandoff(historyTutor, triageAgent)               // History tutor can return to triage
+                    .WithHandoff(generalTutor, triageAgent)                  // General tutor can return to triage
+                    .Build(),
+            //OrchestrationMode.Magentic =>
+            _ => throw new InvalidOperationException()
+        };
+        await using StreamingRun run =
+               await InProcessExecution.StreamAsync(
+                   workflow,
+                   new Microsoft.Extensions.AI.ChatMessage(ChatRole.User, prompt));
+        for (int turns = 0; turns < TurnTokenCount; turns++)
+        {
+            await Workflow(run);
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        TurnTokenCount = 1;        
+    }
+
+    private async Task Workflow(StreamingRun run)
+    {
+        await run.TrySendMessageAsync(new TurnToken(emitEvents: true));
+        await foreach (var evt in run.WatchStreamAsync())
+        {
+            if (evt is WorkflowOutputEvent output && output.Data is not null)
+            {
+                switch (output.Data)
+                {
+                    case string text:
+                        responses.Add($"[???]: {text}");
+                        break;
+
+                    case Microsoft.Extensions.AI.ChatMessage chat:
+                        responses.Add($"[{chat.AuthorName}]: {chat.Text}");
+                        break;
+
+                    case IReadOnlyList<Microsoft.Extensions.AI.ChatMessage> messages:
+                        foreach (var msg in messages)
+                        {
+                            responses.Add($"[{msg.AuthorName}]: {msg.Text}");
+                        }
+                        break;
+
+                    case TextContent content:
+                        responses.Add($"[???]: {content.Text}");
+                        break;
+
+                    default:
+                        responses.Add($"[???]: {output.Data.ToString()}");
+                        break;
+                }
+
+                StateHasChanged();
+            }
+        }
+    }
+    private static AIAgent CreateAgent(string name, IChatClient client)
+        => client.CreateAIAgent(
+            name: name,
+            instructions: $"You are {name}. Respond clearly.");
+}

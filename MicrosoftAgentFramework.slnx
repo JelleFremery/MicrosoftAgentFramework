@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="MicrosoftAgentFramework.ApiService/MicrosoftAgentFramework.ApiService.csproj" />
+  <Project Path="MicrosoftAgentFramework.AppHost/MicrosoftAgentFramework.AppHost.csproj" />
+  <Project Path="MicrosoftAgentFramework.ServiceDefaults/MicrosoftAgentFramework.ServiceDefaults.csproj" />
+  <Project Path="MicrosoftAgentFramework.Tests/MicrosoftAgentFramework.Tests.csproj" />
+  <Project Path="MicrosoftAgentFramework.Web/MicrosoftAgentFramework.Web.csproj" />
+</Solution>

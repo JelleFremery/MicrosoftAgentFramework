@@ -1,0 +1,59 @@
+﻿@page "/"
+
+@rendermode InteractiveServer
+
+@using System;
+@using Azure.AI.Agents.Persistent;
+@using Azure.AI.OpenAI
+@using Azure.Identity;
+@using Microsoft.Agents.AI;
+@using OpenAI;
+@using System.ClientModel
+
+<PageTitle>Home</PageTitle>
+
+<h1>Instantiating an agent</h1>
+<hr />
+
+<CodeBlock Code="@csharpClass"
+           Language="CodeLanguage.CSharp"
+           EnableLineNumbers="true" />
+<p>
+    <button class="btn btn-primary" @onclick="SetUpAgent">Run code</button>
+</p>
+
+<p>Instantiated agent: @response</p>
+
+@code {
+    private string csharpClass =
+@"using Microsoft.Agents.AI;
+using OpenAI;
+
+AzureOpenAIClient client = new(new Uri(endpoint), new ApiKeyCredential(key));
+var chatCompletionClient = client.GetChatClient(deploymentName);
+
+AIAgent agent = chatCompletionClient.CreateAIAgent(
+    instructions: ""Answer questions in rhyme."",
+    name: ""Agent""
+";
+
+    private string response = "null";
+
+    private async Task SetUpAgent()
+    {
+        string endpoint = Environment.GetEnvironmentVariable("FOUNDRY_ENDPOINT") ?? throw new Exception("No ENDPOINT");
+        string key = Environment.GetEnvironmentVariable("FOUNDRY_KEY") ?? throw new Exception("No API KEY");
+        string deploymentName = Environment.GetEnvironmentVariable("DEPLOYMENT_NAME") ?? throw new Exception("No DEPLOYMENT NAME");
+
+        AzureOpenAIClient client = new(new Uri(endpoint), new ApiKeyCredential(key));
+        var chatCompletionClient = client.GetChatClient(deploymentName);
+
+        AIAgent agent = chatCompletionClient.CreateAIAgent(
+             instructions: "Answer questions in rhyme.",
+             name: "Agent"
+         );
+
+        response = agent?.ToString() ?? "still null";
+        
+    }
+}
