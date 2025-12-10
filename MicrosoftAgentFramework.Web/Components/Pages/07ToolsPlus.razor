@@ -1,0 +1,330 @@
+﻿@page "/tools-plus"
+
+@rendermode InteractiveServer
+
+@using System;
+@using Azure.AI.Agents.Persistent;
+@using Azure.AI.OpenAI
+@using Azure.Identity;
+@using Microsoft.Agents.AI;
+@using Microsoft.Extensions.AI
+@using OpenAI;
+@using System.ClientModel
+@using System.ComponentModel
+@using OpenAI.Chat
+@using System.Text.Json
+
+@inject IAgentService AgentService
+
+<PageTitle>Tools (cont.)</PageTitle>
+
+<h1>Tools (cont.)</h1>
+<hr />
+<div class="row">
+    @if (isAgentTool)
+    {
+        <CodeBlock Code="@csharpAgent"
+        Language="CodeLanguage.CSharp"
+        EnableLineNumbers="true" />
+    }
+    else if (isHumanInTheLoop)
+    {
+        <CodeBlock Code="@csharpHitl"
+        Language="CodeLanguage.CSharp"
+        EnableLineNumbers="true" />
+    }
+    else if (isStructuredOutput)
+    {
+        <CodeBlock Code="@csharpStructuredOutput"
+        Language="CodeLanguage.CSharp"
+        EnableLineNumbers="true" />
+    }   
+</div>
+
+<div class="row">
+    <div class="col-12 col-md-10 col-lg-8">
+
+        <fieldset class="mb-3">
+            <label class="form-label fw-semibold mb-2">More with tools</label>
+
+            <div class="form-check">
+                <input type="radio"
+                       class="form-check-input"
+                       id="option1"
+                       name="choices"
+                       value="Option 1"
+                       @onchange="OnSelectionChanged"
+                       checked="@IsSelected("Option 1")" />
+                <label class="form-check-label" for="option1">Agent as tools</label>
+            </div>
+
+            <div class="form-check">
+                <input type="radio"
+                       class="form-check-input"
+                       id="option2"
+                       name="choices"
+                       value="Option 2"
+                       @onchange="OnSelectionChanged"
+                       checked="@IsSelected("Option 2")" />
+                <label class="form-check-label" for="option2">Human in the loop</label>
+            </div>
+
+            <div class="form-check">
+                <input type="radio"
+                       class="form-check-input"
+                       id="option3"
+                       name="choices"
+                       value="Option 3"
+                       @onchange="OnSelectionChanged"
+                       checked="@IsSelected("Option 3")" />
+                <label class="form-check-label" for="option2">Structured output</label>
+            </div>
+        </fieldset>
+
+        <!-- Prompt -->
+        <div class="mb-3">
+            <label for="pass" class="form-label fw-semibold mb-2">Prompt</label>
+            <InputText id="pass"
+                       class="form-control"
+                       @bind-Value="prompt"
+                       placeholder="Type your prompt…" />
+        </div>
+
+        <div class="d-flex gap-2 align-items-center mb-3">
+            <button class="btn btn-primary" @onclick="Prompt">Run code</button>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(response))
+        {
+            <div class="alert alert-secondary" role="alert">
+                <div class="fw-semibold mb-1">Agent response</div>
+                <div class="text-break">@response</div>
+            </div>
+        }
+        else
+        {
+            <div class="text-muted fst-italic">Agent response will appear here.</div>
+        }
+    </div>
+</div>
+
+@code {
+    private string prompt = string.Empty;
+    private bool isAgentTool = true;
+    private bool isHumanInTheLoop = false;
+    private bool isStructuredOutput = false;
+    private string selectedValue = string.Empty;
+
+    protected override void OnInitialized()
+    {
+        selectedValue = "Option 1";
+        isAgentTool = true;
+    }
+
+    private void OnSelectionChanged(ChangeEventArgs e)
+    {
+        prompt = string.Empty;
+        response = string.Empty;
+        selectedValue = e.Value?.ToString() ?? "Option 3";
+        isAgentTool = selectedValue switch
+        {
+            "Option 1" => true,
+            _ => false
+        };
+        isHumanInTheLoop = selectedValue switch
+        {
+            "Option 2" => true,           
+            _ => false
+        };
+        isStructuredOutput = selectedValue switch
+        {
+            "Option 3" => true,
+            _ => false
+        };
+
+        if (isHumanInTheLoop)
+        {
+            prompt = "Can you tell me the weather in Minas Tirith?";
+        }
+
+        if (isStructuredOutput)
+        {
+            prompt = "Please provide information about Jelle Fremery, who is a 38-year-old principal AI architect.";
+        }
+
+    }
+
+    private bool IsSelected(string value) => selectedValue == value;
+
+    private string csharpAgent =
+@"AIAgent dutchAgent = chatClient.CreateAIAgent(
+            instructions: ""You are a helpful assistant who responds in Dutch. ""
+                 + ""Make sure to also include the users original query (in Dutch) in your responses. ""
+                 + ""If the answer is weather-related, use the weather agent."",
+            tools: [weatherAgent.AsAIFunction()]
+        );  
+";
+
+    private string csharpHitl = @"
+AIFunction weatherFunction = AIFunctionFactory.Create(GetWeather);            
+#pragma warning disable MEAI001
+AIFunction approvalRequiredWeatherFunction = new ApprovalRequiredAIFunction(weatherFunction);
+
+ChatClient chatClient = AgentService.GetChatClient(deploymentName));
+AIAgent agent = chatClient.CreateAIAgent(
+    name: ""AgentWithTools"",
+    instructions: ""You are a helpful assistant that provides weather information."",
+    tools: [approvalRequiredWeatherFunction]);
+
+AgentThread thread = agent.GetNewThread();
+AgentRunResponse response = await agent.RunAsync(prompt, thread);
+
+var functionApprovalRequests = response.Messages
+    .SelectMany(x => x.Contents)
+    .OfType<FunctionApprovalRequestContent>()
+    .ToList();
+
+FunctionApprovalRequestContent requestContent = functionApprovalRequests.First();
+Console.WriteLine($""We require approval to execute '{requestContent.FunctionCall.Name}'"");
+
+var approvalMessage = new ChatMessage(ChatRole.User, [requestContent.CreateResponse(true)]);
+Console.WriteLine(await agent.RunAsync(approvalMessage, thread));
+
+var approvalMessage = new ChatMessage(ChatRole.User, [requestContent.CreateResponse(true)]);
+Console.WriteLine(await agent.RunAsync(approvalMessage, thread));
+#pragma warning restore MEAI001
+";
+
+    private string csharpStructuredOutput = @"
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Extensions.AI;
+
+public class PersonInfo
+{
+    public string? Name { get; set; }
+    public int? Age { get; set; }
+    public string? Occupation { get; set; }
+}
+
+JsonElement schema = AIJsonUtilities.CreateJsonSchema(typeof(PersonInfo));
+
+ChatOptions chatOptions = new()
+{
+    ResponseFormat = ChatResponseFormat.ForJsonSchema(
+        schema: schema,
+        schemaName: ""PersonInfo"",
+        schemaDescription: ""Information about a person including their name, age, and occupation"")
+};
+
+var agent = AgentService.CreateAIAgent(new ChatClientAgentOptions()
+{
+    Name = ""HelpfulAssistant"",
+    Instructions = ""You are a helpful assistant."",
+    ChatOptions = chatOptions
+});
+
+var agentRunResponse = await agent.RunAsync(""Please provide information about Jelle Fremery, who is a 38-year-old principal AI architect."");
+var personInfo = agentRunResponse.Deserialize<PersonInfo>(JsonSerializerOptions.Web);
+Console.WriteLine($""Name: {personInfo.Name}, Age: {personInfo.Age}, Occupation: {personInfo.Occupation}"");
+";
+
+    private string response = string.Empty;
+
+    private async Task Prompt()
+    {        
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            return;
+        }
+
+        response = string.Empty;
+
+        [Description("Get the weather for a given location.")]
+        static string GetWeather([Description("The location to get the weather for.")] string location)
+            => location == "Amersfoort"
+                ? $"The weather in {location} is excellent with a high of 20°C."
+                : $"The weather in {location} is exceedingly warm and damp, with a high of 33°C.";
+
+        if (isAgentTool)
+        {
+            var chatClientMistral = AgentService.GetChatClient(Environment.GetEnvironmentVariable("MISTRAL_DEPLOYMENT_NAME"));
+            AIAgent weatherAgent = chatClientMistral.CreateAIAgent(
+                name: "AgentWithTools",
+                instructions: "You are a helpful assistant that provides weather information.",
+                tools: [AIFunctionFactory.Create(GetWeather)]);
+
+            ChatClient chatClient = AgentService.GetChatClient(Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME"));
+            AIAgent dutchAgent = chatClient.CreateAIAgent(
+                instructions: "You are a helpful assistant who responds in Dutch. "
+                    + "Make sure to also include the users original query (in Dutch) in your responses. "
+                    + "If the answer is weather-related, use the weather agent.",
+                tools: [weatherAgent.AsAIFunction()]
+            );
+
+            var agentRunResult = await dutchAgent.RunAsync(prompt);
+            response = agentRunResult.Text;
+        }
+        else if (isHumanInTheLoop)
+        {
+            AIFunction weatherFunction = AIFunctionFactory.Create(GetWeather);            
+            #pragma warning disable MEAI001
+            AIFunction approvalRequiredWeatherFunction = new ApprovalRequiredAIFunction(weatherFunction);
+            
+            
+            ChatClient chatClient = AgentService.GetChatClient(Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME"));
+            AIAgent weatherAgent = chatClient.CreateAIAgent(
+                name: "AgentWithTools",
+                instructions: "You are a helpful assistant that provides weather information.",
+                tools: [approvalRequiredWeatherFunction]);
+
+            AgentThread thread = weatherAgent.GetNewThread();
+            AgentRunResponse agentRunResponse = await weatherAgent.RunAsync(prompt, thread);
+
+            var functionApprovalRequests = agentRunResponse.Messages
+                .SelectMany(x => x.Contents)
+                .OfType<FunctionApprovalRequestContent>()
+                .ToList();
+
+            FunctionApprovalRequestContent requestContent = functionApprovalRequests.First();
+            response += $"We require approval to execute '{requestContent.FunctionCall.Name}'. ";
+            await InvokeAsync(StateHasChanged);
+
+            var approvalMessage = new Microsoft.Extensions.AI.ChatMessage(ChatRole.User, [requestContent.CreateResponse(true)]);
+            var result = await weatherAgent.RunAsync(approvalMessage, thread);
+            response += $"| {result.Text}";
+            #pragma warning restore MEAI001
+        }
+        else if (isStructuredOutput)
+        {
+            JsonElement schema = AIJsonUtilities.CreateJsonSchema(typeof(PersonInfo));
+            ChatOptions chatOptions = new()
+            {
+                ResponseFormat = Microsoft.Extensions.AI.ChatResponseFormat.ForJsonSchema(
+                    schema: schema,
+                    schemaName: "PersonInfo",
+                    schemaDescription: "Information about a person including their name, age, and occupation")
+            };
+
+            var agent = AgentService.GetChatClient(Environment.GetEnvironmentVariable("GPT_DEPLOYMENT_NAME"))
+                .CreateAIAgent(new ChatClientAgentOptions()
+                {
+                    Name = "HelpfulAssistant",
+                    Instructions = "You are a helpful assistant.",
+                    ChatOptions = chatOptions
+                });
+
+            var agentRunResponse = await agent.RunAsync(prompt);
+            var personInfo = agentRunResponse.Deserialize<PersonInfo>(JsonSerializerOptions.Web);
+            response += $"Name: {personInfo.Name}, Age: {personInfo.Age}, Occupation: {personInfo.Occupation}";
+        }
+        prompt = string.Empty;
+    }
+
+    public class PersonInfo
+    {
+        public string? Name { get; set; }
+        public int? Age { get; set; }
+        public string? Occupation { get; set; }
+    }
+}
